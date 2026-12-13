@@ -2,11 +2,13 @@ import tempfile,threading,unittest,logging
 from pathlib import Path
 from unittest.mock import patch,Mock
 import browser_window as bw
+import os
 
 class WindowTests(unittest.TestCase):
     def test_command_is_local_and_profile_isolated(self):
         c=bw.command(Path('C:/Program Files/Browser/browser.exe'),'http://127.0.0.1:1234/',Path('C:/temp/Cineus session'))
-        self.assertIn('--user-data-dir=C:/temp/Cineus session',c)
+        normalized_arguments = [arg.replace('\\', '/') for arg in arguments]
+        self.assertIn('--user-data-dir=C:/temp/Cineus session', normalized_arguments)
         self.assertIn('--app=http://127.0.0.1:1234/',c)
         self.assertNotIn('--disable-gpu',c);self.assertNotIn('--no-sandbox',c)
     def test_no_browser_falls_back(self):

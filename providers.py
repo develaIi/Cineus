@@ -3,7 +3,7 @@ from __future__ import annotations
 import requests, time, threading, datetime as dt
 from core import new_item, ep, identity
 from genre_catalog import canonical_genres, provider_genres
-from network import Network, NetworkError, valid_poster
+from network import Network, NetworkError, valid_poster, tmdb_variants
 from html import unescape
 from urllib.parse import urljoin
 import re
@@ -39,6 +39,15 @@ class Online:
         image=d.get('image') or {}; poster=d.get('poster') or {}
         urls=[poster.get('originalUrl'),poster.get('mainUrl'),image.get('original'),image.get('preview'),image.get('x96'),image.get('x48')]
         return list(dict.fromkeys(u for raw in urls if isinstance(raw,str) and raw for u in [urljoin('https://shikimori.one/',raw)] if valid_poster(u)))
+    def tmdb_api_images(self,source,source_id):
+        # Last-resort fallback: ask the TMDB API for alternative images of this title.
+        if source not in ('tmdb_movie','tmdb_tv') or not re.fullmatch(r'[0-9]{1,10}',str(source_id or '')):return []
+        try:
+            d=self.tm('/'+('movie' if source=='tmdb_movie' else 'tv')+'/'+str(source_id),append_to_response='images')
+        except (NetworkError,ValueError):return []
+        paths=[i.get('file_path') for i in (d.get('images',{}) or {}).get('posters',[]) if isinstance(i,dict) and i.get('file_path')]
+        paths.append(d.get('poster_path'))
+        return list(dict.fromkeys(self.img(p) for p in paths if p))
     def cover_data(self,x):
         # Check actual image bytes before accepting a candidate, including fallback.
         seen=set()
@@ -55,6 +64,13 @@ class Online:
             return b'', ''
         data,url=attempt(x.get('poster_url',''))
         if data:return data,url
+        for variant in tmdb_variants(x.get('poster_url','')) if valid_poster(x.get('poster_url','')) else []:
+            data,url=attempt(variant)
+            if data:return data,url
+        if str(x.get('source','')).startswith('tmdb_'):
+            for candidate in self.tmdb_api_images(x.get('source'),x.get('source_id')):
+                data,url=attempt(candidate)
+                if data:return data,url
         if x.get('source')=='jikan':
             try:x=self.legacy_anime(x)
             except NetworkError:return b'', ''

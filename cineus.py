@@ -252,12 +252,14 @@ class Handler(BaseHTTPRequestHandler):
             if not REMOTE_SLOTS.acquire(blocking=False):return self.reply(b'Busy','text/plain',503)
             try:
                 s=Store(initialize=False)
-                try:data,_=make_online(s).cover_data(dict(poster_url=url,source='shiki' if shiki_id else '',source_id=shiki_id))
+                # tmdb_api_images is only reachable for tmdb_* sources with a numeric id; pass them through.
+                source='tmdb_movie' if re.fullmatch(r'[0-9]{1,10}',args.get('tmdb',[''])[0]) else ('shiki' if shiki_id else '')
+                try:data,_=make_online(s).cover_data(dict(poster_url=url,source=source,source_id=args.get('tmdb',[''])[0] if source=='tmdb_movie' else shiki_id))
                 finally:s.db.close()
             except Exception as e:
                 LOG.warning('Remote poster failed: %s',type(e).__name__);return self.reply(b'Not available','text/plain',404)
             finally:REMOTE_SLOTS.release()
-            if not data:return self.reply(b'Not available','text/plain',404)
+            if not data:return self.reply(b'Not available','text/plain',404)  # never cache negative results
             try:
                 with Image.open(io.BytesIO(data)) as im:
                     if im.width*im.height>20_000_000:raise ValueError('Image too large')

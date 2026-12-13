@@ -23,8 +23,17 @@ class NetworkError(ValueError):
         super().__init__(provider+': '+msgs.get(code,msgs['response'])[lang!='ru'])
 
 HOSTS={'TMDB':'https://api.themoviedb.org/3','Kinopoisk':'https://kinopoiskapiunofficial.tech/api','TVmaze':'https://api.tvmaze.com','Shikimori':'https://shikimori.one/api'}
-POSTER_HOSTS={'image.tmdb.org','cdn.myanimelist.net','cdn.myanimelist.net.cn','kinopoiskapiunofficial.tech','www.kinopoiskapiunofficial.tech','st.kp.yandex.net','avatars.mds.yandex.net','static.tvmaze.com','shikimori.one','shikimori.io','desu.shikimori.one','desu.shikimori.io','nyaa.shikimori.one','nyaa.shikimori.io','kawai.shikimori.one','kawai.shikimori.io','camo-v3.shikimori.one','camo-v3.shikimori.io','shiki.one','desu.shiki.one','nyaa.shiki.one','kawai.shiki.one'}
+POSTER_HOSTS={'image.tmdb.org','content.tmdb.com','cdn.myanimelist.net','cdn.myanimelist.net.cn','kinopoiskapiunofficial.tech','www.kinopoiskapiunofficial.tech','st.kp.yandex.net','avatars.mds.yandex.net','avatar.mds.yandex.net','static.tvmaze.com','shikimori.one','shikimori.io','desu.shikimori.one','desu.shikimori.io','nyaa.shikimori.one','nyaa.shikimori.io','kawai.shikimori.one','kawai.shikimori.io','camo-v3.shikimori.one','camo-v3.shikimori.io','shiki.one','desu.shiki.one','nyaa.shiki.one','kawai.shiki.one'}
+TMDB_SIZES=('w500','w780','w342','original')
 IMAGE_LIMIT=threading.BoundedSemaphore(4)
+
+def tmdb_variants(url):
+    # TMDB serves posters under several size prefixes; if one is missing (404),
+    # fall back to the others instead of dropping the cover entirely.
+    m=re.match(r'^(https://image\.tmdb\.org/t/p/)(w500|w780|w342|original)(/.+)$',url or '')
+    if not m:return [url]
+    base,path=m.group(1),m.group(3)
+    return [base+size+path for size in TMDB_SIZES if base+size+path!=url]+[url]
 
 def valid_poster(url):
     try:
@@ -85,7 +94,8 @@ class Network:
                         return next((x for x in rows if str(x.get('id'))==str(anime_id)),{})
         except (requests.RequestException,NetworkError,ValueError,TypeError,AttributeError):pass
         return {}
-    def download(self,url):
+    def fetch_image(self,url):
+        # One image fetch; returns None on retryable HTTP failures (missing size, 429, 5xx).
         if not valid_poster(url):return b''
         try:
             with IMAGE_LIMIT, self.session() as s:
@@ -98,6 +108,7 @@ class Network:
                             location=r.headers.get('Location','')
                             if not location:return b''
                             url=urljoin(url,location); continue
+                        if r.status_code in (429,500,502,503,504):return None
                         if r.status_code!=200 or not r.headers.get('Content-Type','').lower().startswith(('image/','application/octet-stream')):return b''
                         out=bytearray(); started=time.monotonic()
                         for chunk in r.iter_content(65536):
@@ -106,6 +117,16 @@ class Network:
                         return bytes(out)
         except (requests.RequestException,NetworkError,ValueError):return b''
         return b''
+    def download(self,url):
+        data=self.fetch_image(url)
+        if data is None or (not data and url in tmdb_variants(url)):
+            # TMDB covers occasionally miss a single size prefix or throttle one attempt:
+            # retry across the known sizes instead of dropping the poster.
+            for variant in tmdb_variants(url):
+                if variant==url:continue
+                got=self.fetch_image(variant)
+                if got:return got
+        return data or b''
 
 def redact(message,*secrets):
     # Never emit raw network URLs, tokens or proxy authentication strings.

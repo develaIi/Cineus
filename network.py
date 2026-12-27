@@ -44,13 +44,17 @@ class Network:
     def __init__(self,mode='system',proxy='',lang='ru',public_proxy='',public_provider=''):
         self.mode,self.proxy,self.lang=mode,str(proxy).strip(),lang
         self.public_proxy,self.public_provider=public_proxy,public_provider
-    def session(self,provider=None):
+    def proxies_for(self,provider):
+        if provider and provider==self.public_provider and self.public_proxy:return self.public_proxy.split(',')
+        return [None]
+    def session(self,provider=None,relay=None):
         s=requests.Session(); s.trust_env=self.mode=='system'
         if provider and provider==self.public_provider and self.public_proxy:
             from public_proxy import validate_proxy
-            if not validate_proxy(self.public_proxy):
+            relay=relay or self.public_proxy.split(',')[0]
+            if not validate_proxy(relay):
                 s.close(); raise NetworkError('Proxy','config',self.lang)
-            s.trust_env=False; s.proxies={'https':self.public_proxy}; return s
+            s.trust_env=False; s.proxies={'https':relay}; return s
         if self.mode=='custom':
             try:
                 u=urlsplit(self.proxy); assert u.scheme in ('http','https') and u.hostname and u.port and u.path in ('','/') and not u.query and not u.fragment
@@ -59,8 +63,14 @@ class Network:
             s.proxies={'http':self.proxy,'https':self.proxy}
         return s
     def request(self,provider,path,params=None,headers=None):
+        relays=self.proxies_for(provider)
+        for i,relay in enumerate(relays):
+            try:return self._request(provider,path,params,headers,relay)
+            except NetworkError as e:
+                if i==len(relays)-1 or e.code not in ('proxy','timeout','connection','tls'):raise
+    def _request(self,provider,path,params,headers,relay):
         try:
-            with self.session(provider) as s:
+            with self.session(provider,relay) as s:
                 with s.get(HOSTS[provider]+path,params=params,headers=headers,timeout=(4,10),allow_redirects=False) as r:
                     code=r.status_code
                     if provider=='Shikimori' and code in (301,302,307,308):
@@ -95,10 +105,19 @@ class Network:
         except (requests.RequestException,NetworkError,ValueError,TypeError,AttributeError):pass
         return {}
     def fetch_image(self,url):
+        # TMDB images must use the same relay as the TMDB API.
+        host=urlsplit(url).hostname if valid_poster(url) else ''
+        relays=self.proxies_for('TMDB') if host in ('image.tmdb.org','content.tmdb.com') else [None]
+        data=b''
+        for relay in relays+([None] if relays!=[None] else []):
+            data=self._fetch_image(url,'TMDB' if relay else None,relay)
+            if data:break
+        return data
+    def _fetch_image(self,url,provider,relay):
         # One image fetch; returns None on retryable HTTP failures (missing size, 429, 5xx).
         if not valid_poster(url):return b''
         try:
-            with IMAGE_LIMIT, self.session() as s:
+            with IMAGE_LIMIT, self.session(provider,relay) as s:
                 for _ in range(4):
                     if not valid_poster(url):return b''
                     headers={'User-Agent':'Cineus/2.9 (personal desktop library)','Accept':'image/avif,image/webp,image/png,image/jpeg,image/*'}

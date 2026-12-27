@@ -60,6 +60,12 @@ def probe(proxy,provider):
             s.trust_env=False
             with s.get(url,proxies={'https':proxy},timeout=(2.5,4),allow_redirects=False,verify=True,stream=True,headers={'User-Agent':'Cineus/2.9','Accept':'application/json'}) as r:
                 if not validate_probe_response(r,provider):return None
+                if provider=='TMDB':
+                    with s.get('https://image.tmdb.org/t/p/w92/x.jpg',proxies={'https':proxy},timeout=(2.5,4),allow_redirects=False,stream=True,verify=True,headers={}) as img:
+                        if img.status_code in (403,407) or img.status_code>=500:return None
+                # A second request filters out relays that die right away.
+                with s.get(url,proxies={'https':proxy},timeout=(2.5,4),allow_redirects=False,stream=True,verify=True,headers={}) as again:
+                    if not validate_probe_response(again,provider):return None
                 return round((time.monotonic()-start)*1000)
     except requests.RequestException:return None
 
@@ -68,13 +74,15 @@ def find_proxy(provider):
     pool=fetch_pool()
     if not pool:raise NetworkError('ProxyScrape','connection')
     valid=[]
-    with ThreadPoolExecutor(max_workers=16) as executor:
+    executor=ThreadPoolExecutor(max_workers=16)
+    try:
         futures={executor.submit(probe,p,provider):p for p in pool}
         for future in as_completed(futures):
             ms=future.result()
             if ms is not None:valid.append((ms,futures[future]))
             # Stop early once several working relays were measured; enough to pick the fastest.
-            if len(valid)>=3 and future.done():break
+            if len(valid)>=3:break
+    finally:executor.shutdown(wait=False,cancel_futures=True)
     tested=len(pool) if not valid else min(len(pool),sum(1 for f in futures if f.done()))
     if not valid:return {'ok':False,'tested':tested}
-    ms,p=min(valid);return dict(ok=True,proxy=p,provider=provider,latency=ms,tested=tested)
+    ms=min(valid)[0];p=min(valid)[1];return dict(ok=True,proxy=p,chain=','.join(v for _,v in sorted(valid)[:3]),provider=provider,latency=ms,tested=tested)

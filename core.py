@@ -170,8 +170,17 @@ class Store:
         x=normalize(x); old=self.by_id(x['id'])
         if x['status']=='watched' and (not old or old['status']!='watched'): mark_completed(x)
         else: reconcile_progress(x)
-        x['updated']=now(); self.db.execute('INSERT OR REPLACE INTO media VALUES(?,?)',(x['id'],json.dumps(x,ensure_ascii=False))); self.db.commit(); return x
-    def delete(self,i): self.db.execute('DELETE FROM media WHERE id=?',(i,)); self.db.commit()
+        old_poster=old['poster'] if old else ''
+        x['updated']=now(); self.db.execute('INSERT OR REPLACE INTO media VALUES(?,?)',(x['id'],json.dumps(x,ensure_ascii=False))); self.db.commit()
+        if old_poster!=x['poster']:self.drop_cover(old_poster)
+        return x
+    def delete(self,i):
+        old=self.by_id(i); self.db.execute('DELETE FROM media WHERE id=?',(i,)); self.db.commit()
+        if old:self.drop_cover(old['poster'])
+    def drop_cover(self,name):
+        p=self.cover(name)
+        if p and not any(x['poster']==name for x in self.all()):
+            p.unlink(missing_ok=True); (self.root/'thumbnails'/(p.name+'.jpg')).unlink(missing_ok=True)
     def cover(self,filename):
         p=self.covers/Path(str(filename)).name
         return p if filename and p.is_file() else None
@@ -257,7 +266,7 @@ class Store:
                 for values in rows:
                     d=dict(zip(headers,values)); title=d.get('title') or d.get('english title') or d.get('название')
                     if not title: continue
-                    x=new_item(str(d.get('type') or 'movie')); x.update(title=str(title),year=d.get('year') or 0,rating=d.get('rating') or d.get('your rating'),status='watched',genres=clean_list(d.get('genres'))); items.append(normalize(x))
+                    x=new_item(str(d.get('type') or 'movie')); x.update(title=str(title),year=d.get('year') or 0,rating=d.get('rating') or d.get('your rating'),status=next((k for k,v in STATUS.items() if str(d.get('status') or d.get('статус') or '').strip().casefold() in (k,v[0].casefold(),v[1].casefold())),'planned'),genres=clean_list(d.get('genres'))); items.append(normalize(x))
         finally: w.close()
         remap={x['id']:uid() for x in items}
         for x in items:

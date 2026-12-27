@@ -128,6 +128,32 @@ class Online:
             except NetworkError as e: errors.append(str(e))
         if not successes:raise ValueError('\n'.join(errors))
         return dict(items=[],provider=', '.join(successes),warnings=errors)
+    def alternatives(self,item):
+        kind=item.get('kind','movie'); year=int(item.get('year') or 0); out=[]; errors=[]
+        query=item.get('original_title') or item.get('title') or item.get('title_ru')
+        if not query:raise ValueError('Укажите название / Enter a title')
+        kinds=['tv','movie'] if kind=='anime' else [kind]
+        sources=(['Shikimori'] if kind=='anime' else [])+['TMDB','Kinopoisk']+(['TVmaze'] if kind!='movie' else [])
+        for name in sources:
+            try:
+                for k in (['anime'] if name=='Shikimori' else ['tv'] if name=='TVmaze' else kinds):
+                    found=self.search_info(query,k,'en',{'TMDB':'tmdb','Kinopoisk':'kp','TVmaze':'maze'}.get(name))['items']
+                    found=[z for z in found if not year or not z['year'] or abs(z['year']-year)<=1][:3]
+                    for z in found:
+                        posters=[z['poster_url']]
+                        if name=='TMDB':
+                            path='/'+k+'/'+z['source_id']
+                            ru=self.tm(path,language='ru-RU')
+                            z.update(title_ru=ru.get('title') or ru.get('name') or '',description_ru=ru.get('overview') or '')
+                            images=self.tm(path+'/images',include_image_language='ru,en,null')
+                            posters+=[self.img(i['file_path']) for i in images.get('posters',[])[:8]]
+                        elif name!='TVmaze':z=self.details(z,False)
+                        posters.append(z.get('poster_url'))
+                        row={f:z.get(f) for f in ('title','title_ru','year','description','description_ru','genres')}
+                        row.update(provider=name,posters=[u for u in dict.fromkeys(posters) if u and valid_poster(u)])
+                        out.append(row)
+            except (NetworkError,ValueError,KeyError) as e:errors.append(name+': '+str(e))
+        return dict(items=out,errors=errors)
     def kp_summary(self,d,kind):
         x=new_item(kind); ru=d.get('nameRu') or ''; en=d.get('nameEn') or d.get('nameOriginal') or ''
         country={'сша':'US','канада':'CA','россия':'RU','ссср':'SU','великобритания':'GB','франция':'FR','германия':'DE','италия':'IT','испания':'ES','япония':'JP','китай':'CN','южная корея':'KR','корея южная':'KR','австралия':'AU','индия':'IN','украина':'UA','беларусь':'BY','польша':'PL','литва':'LT','швеция':'SE','норвегия':'NO','дания':'DK','финляндия':'FI','чехия':'CZ','нидерланды':'NL','бельгия':'BE','австрия':'AT','швейцария':'CH','ирландия':'IE','португалия':'PT','греция':'GR','венгрия':'HU','румыния':'RO','турция':'TR'}

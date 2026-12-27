@@ -147,6 +147,11 @@ def dispatch(s,action,p):
             if not s.cover(x['poster']):
                 x['poster']=s.put_cover(data); x['poster_url']=url; x['poster_disabled']=False; x=s.save(x)
             return decorate(x)
+    if action=='alternatives': return online.alternatives(p['item'])
+    if action=='fetch_cover':
+        data,_=online.cover_data(dict(poster_url=p['url'],source='',source_id=''))
+        if not data:raise ValueError('Не удалось загрузить обложку. / Poster download failed.')
+        return base64.b64encode(data).decode()
     if action=='delete':
         with WRITE: s.delete(p['id'])
         return True
@@ -155,7 +160,7 @@ def dispatch(s,action,p):
         if 'public_proxy_provider' in p and p['public_proxy_provider'] not in ('','TMDB','Kinopoisk','TVmaze','Shikimori'): raise ValueError('Invalid public proxy provider')
         if 'public_proxy_url' in p and p['public_proxy_url']:
             from public_proxy import validate_proxy
-            if not validate_proxy(p['public_proxy_url']): raise ValueError('Invalid public proxy')
+            if not all(map(validate_proxy,p['public_proxy_url'].split(','))): raise ValueError('Invalid public proxy')
         if 'provider' in p and p['provider'] not in ('auto','tmdb','kp','maze'): raise ValueError('Invalid provider')
         with WRITE:
             for k,v in p.items():
@@ -249,7 +254,7 @@ class Handler(BaseHTTPRequestHandler):
             cache=ROOT/'online-thumbnails'; cache.mkdir(parents=True,exist_ok=True)
             dest=cache/(hashlib.sha256((url+'|'+shiki_id).encode()).hexdigest()+'.jpg')
             if dest.is_file():return self.reply(dest.read_bytes(),'image/jpeg',cache='private, max-age=86400')
-            if not REMOTE_SLOTS.acquire(blocking=False):return self.reply(b'Busy','text/plain',503)
+            if not REMOTE_SLOTS.acquire(timeout=12):return self.reply(b'Busy','text/plain',503)
             try:
                 s=Store(initialize=False)
                 # tmdb_api_images is only reachable for tmdb_* sources with a numeric id; pass them through.
